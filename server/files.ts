@@ -9,7 +9,9 @@ const { resolve } = createRequire(import.meta.url)
 const PDFJS = dirname(resolve('pdfjs-dist/package.json'))
 // PDF に埋め込まれていないフォントの代わりに使う。ないと、その文字が黙って消える
 for (const file of ['400Regular/BIZUDGothic_400Regular.ttf', '700Bold/BIZUDGothic_700Bold.ttf']) {
-  GlobalFonts.registerFromPath(resolve(`@expo-google-fonts/biz-udgothic/${file}`), 'sans-serif')
+  for (const family of ['sans-serif', 'serif', 'monospace']) {
+    GlobalFonts.registerFromPath(resolve(`@expo-google-fonts/biz-udgothic/${file}`), family)
+  }
 }
 
 export const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
