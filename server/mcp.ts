@@ -5,7 +5,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import * as reports from './reports.ts'
 import * as S from './schema.ts'
 import type { Service } from './service.ts'
-import { decodeText, textKind } from './text.ts'
+import { readText, textKind } from './text.ts'
 import type { UploadTickets } from './uploads.ts'
 
 /** 接続したアプリに見せる名前とアイコン。Claude は URL と SVG のアイコンを使わないので、web/public/icon.svg を 128px の PNG にして埋め込む。 */
@@ -35,10 +35,12 @@ const INSTRUCTIONS = `
 証憑は、取引があったことを後から税務署などに示すために残す。エージェントが書いたテキストは、その証拠にならない。相手が発行したファイルを、手を加えずに登録する。次の順で、手に入る最上位のものを選ぶ。
 1. 相手が発行したファイル。紙の領収書の写真、領収書・請求書の PDF、メールに添付された PDF など。
 2. カード会社・銀行・決済サービスから公式にダウンロードした明細（CSV や PDF）。
-3. メール本文。領収書が本文にしかないときだけ登録する。先頭に送信元・日時・件名を付け、本文は省略も要約もしない。
+3. 取引の内容が本文に書かれたメール。元のメールをファイル（.eml）のまま登録する。
 
-- メールに PDF が添付されていたら、PDF をダウンロードし、create_evidence_upload で登録する。本文は登録しない。PDF を取り出せないときは、本文で代用したり「PDF はメールにある」と note に書いたりせず、画面から登録するよう人に頼む。
-- カード会員サイトなどの画面を書き写したテキストや、メールを要約したテキストは登録しない。上のどれも手に入らないときは証憑を作らず、取引の摘要か会話で人に伝える。
+- メールに PDF が添付されていたら、PDF をダウンロードし、create_evidence_upload で登録する。メールは登録しない。PDF を取り出せないときは、本文で代用したり「PDF はメールにある」と note に書いたりせず、画面から登録するよう人に頼む。
+- .eml は、メールのツールで元データ（raw）を取り出し、base64 をコマンドでデコードしてファイルにし、create_evidence_upload で登録する。本文を自分で書き写したり整形したりしない。取り出せないときは、Gmail の「メッセージをダウンロード」で保存した .eml を画面から登録するよう人に頼む。
+- 「請求書ができました」のような通知や、注文確認のメールより、そのサイトで発行される領収書・請求書の PDF を優先する。サイトに入れないときはメールを登録し、PDF があることを人に伝える。
+- カード会員サイトの画面やメールの本文を、書き写したり要約したりしたテキストは登録しない。上のどれも手に入らないときは証憑を作らず、取引の摘要か会話で人に伝える。
 - 登録する前に中身を読み、日付・金額・相手を入れて登録する。複数の取引が載った明細は、期間の末日と、帳簿にひも付ける行の合計額を入れる。
 - 1つの証憑に複数の取引が載っていてもよい。カードの明細などは、発行されたファイルのまま1件の証憑として登録し、記帳した取引のそれぞれに link_evidence でひも付ける。note に取引番号や作業メモを書かない。note に書くのは、人が決めた理由（用途、按分、同席者など）と外貨額だけにする。
 
@@ -89,7 +91,7 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
       'view_evidence',
       {
         title: '証憑の中身を見る',
-        description: '証憑の中身を画像（テキスト形式ならテキスト）で見る。PDF は page でページを選ぶ。元ファイルのダウンロード URL も返す。',
+        description: '証憑の中身を画像（CSV・テキスト・メールならテキスト）で見る。PDF は page でページを選ぶ。元ファイルのダウンロード URL も返す。',
         inputSchema: S.IdParam.extend({ page: z.number().int().min(1).default(1) }),
         annotations: { readOnlyHint: true },
       },
@@ -109,8 +111,9 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
         if (evidence.mime_type === 'image/webp') {
           return { content: [text(`証憑 #${id}\n${file}`), { type: 'image', data: Buffer.from(data).toString('base64'), mimeType: 'image/webp' }] }
         }
-        if (textKind(evidence) || evidence.mime_type === 'message/rfc822') {
-          return { content: [text(`証憑 #${id}\n${file}`), text(decodeText(data).slice(0, 100_000))] }
+        const kind = textKind(evidence)
+        if (kind) {
+          return { content: [text(`証憑 #${id}\n${file}`), text((await readText(data, kind)).slice(0, 100_000))] }
         }
         return { content: [text(`証憑 #${id} は画像にできない形式です。元ファイルをダウンロードして確認してください。\n${file}`)] }
       },
@@ -132,7 +135,7 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
       '発行されたファイルやダウンロードした明細（2 MB 以下）を、内容を直接渡して証憑として登録する。書き写したテキストは登録しない。数百 KB 以上のファイルや、手元にあるファイルは create_evidence_upload を使う。その URL に接続できないときは、画面から登録するよう人に頼む。',
       S.EvidenceMeta.extend({
         filename: z.string().min(1).max(200),
-        mime_type: z.string().max(100).describe('text/plain は、領収書がメール本文にしかないときだけ使う'),
+        mime_type: z.string().max(100).describe('メール（.eml）は message/rfc822。エージェントが書いたテキストは登録しない'),
         content: z.string().min(1).max(3_000_000),
         encoding: z.enum(['text', 'base64']).default('text'),
       }),

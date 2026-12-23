@@ -22,6 +22,7 @@
     "@napi-rs/canvas": "^1.2.1",
     "hono": "^5.0.5",
     "pdfjs-dist": "^6.5.438",
+    "postal-mime": "^4.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Evidence, HistoryEntry, Leg, Transaction } from '../server/schema.ts'
-import { csvHeading, decodeText, parseCsv, textKind } from '../server/text.ts'
+import { csvHeading, parseCsv, readText, type TextKind, textKind } from '../server/text.ts'
 import { api, dateTime, parseResponse, useLoad, yen } from './lib.ts'
 
 export const Failure = ({ message }: { message?: string }) => (message ? <p className="failure" role="alert">{message}</p> : null)
@@ -112,22 +112,22 @@ export function Thumbnail({ evidence }: { evidence: Evidence }) {
 
 export function Preview({ evidence }: { evidence: Evidence }) {
   const kind = textKind(evidence)
-  return kind ? <TextPreview id={evidence.id} csv={kind === 'csv'} /> : <ImagePreview id={evidence.id} />
+  return kind ? <TextPreview id={evidence.id} kind={kind} /> : <ImagePreview id={evidence.id} />
 }
 
 const FileLink = ({ id }: { id: number }) => <a href={`/api/evidences/${id}/file`} target="_blank" rel="noreferrer">元ファイルを開く</a>
 
-function TextPreview({ id, csv }: { id: number; csv: boolean }) {
+function TextPreview({ id, kind }: { id: number; kind: TextKind }) {
   const { data, error } = useLoad(async () => {
     const res = await api.evidences[':id'].file.$get({ param: { id: String(id) } })
     if (!res.ok) await parseResponse(res)
-    return decodeText(new Uint8Array(await res.arrayBuffer()))
-  }, [id])
+    return readText(new Uint8Array(await res.arrayBuffer()), kind)
+  }, [id, kind])
   return (
     <figure className="preview">
       <Failure message={error} />
       {data !== undefined && (
-        <div className="text" tabIndex={0} role="region" aria-label="証憑の内容">{csv ? <CsvTable rows={parseCsv(data)} /> : <pre>{data}</pre>}</div>
+        <div className="text" tabIndex={0} role="region" aria-label="証憑の内容">{kind === 'csv' ? <CsvTable rows={parseCsv(data)} /> : <pre>{data}</pre>}</div>
       )}
       <figcaption><FileLink id={id} /></figcaption>
     </figure>

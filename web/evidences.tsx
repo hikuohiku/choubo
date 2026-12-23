@@ -149,7 +149,7 @@ export function Evidences({ uploads }: { uploads: Uploads }) {
         </label>
         <label className="button">
           ファイル選択
-          <input type="file" accept="image/*,application/pdf" multiple onChange={uploads.add} />
+          <input type="file" accept="image/*,application/pdf,.csv,.eml" multiple onChange={uploads.add} />
         </label>
       </div>
     </>

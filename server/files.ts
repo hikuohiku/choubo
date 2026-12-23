@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { type Canvas, createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
-import { csvHeading, decodeText, parseCsv } from './text.ts'
+import { csvHeading, parseCsv, readText, type TextKind } from './text.ts'
 
 const { resolve } = createRequire(import.meta.url)
 const PDFJS = dirname(resolve('pdfjs-dist/package.json'))
@@ -106,16 +106,16 @@ async function render(data: Uint8Array, mimeType: string, page: number, maxSize:
 const THUMBNAIL = 400
 const LINE = 34
 
-/** CSV とテキストの先頭を、正方形の JPEG にする。CSV は見出しの行から、罫線付きで描く。 */
-export function renderTextThumbnail(data: Uint8Array<ArrayBuffer>, kind: 'csv' | 'text') {
+/** CSV・テキスト・メールの先頭を、正方形の JPEG にする。CSV は見出しの行から、罫線付きで描く。 */
+export async function renderTextThumbnail(data: Uint8Array<ArrayBuffer>, kind: TextKind) {
   const canvas = whiteCanvas(THUMBNAIL, THUMBNAIL)
   const context = canvas.getContext('2d')
-  const text = decodeText(data)
+  const text = await readText(data, kind)
   const count = Math.ceil(THUMBNAIL / LINE)
   const baseline = (row: number) => row * LINE + 25
   context.font = '22px sans-serif'
   context.fillStyle = '#16241d'
-  if (kind === 'text') {
+  if (kind !== 'csv') {
     const lines: string[] = []
     for (const paragraph of text.split(/[\r\n]+/)) {
       if (lines.length >= count) break
