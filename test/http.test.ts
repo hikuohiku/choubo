@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import * as mupdf from 'mupdf'
+import { createApp } from '../server/app.ts'
+import { openDatabase } from '../server/db.ts'
+import { sha256 } from '../server/files.ts'
+import { Service } from '../server/service.ts'
+
+const TOKEN = 'x'.repeat(32)
+const ORIGIN = 'http://choubo.test'
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'choubo-'))
+  const app = createApp(new Service(openDatabase(dir), dir), TOKEN)
+  const request = (path: string, init?: RequestInit) => app.fetch(new Request(ORIGIN + path, init))
+  const connect = async (token = TOKEN) => {
+    const client = new Client({ name: 'test', version: '1' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+        requestInit: { headers: { Authorization: `Bearer ${token}` } },
+        fetch: async (url, init) => app.fetch(new Request(url, init as RequestInit)),
+      }),
+    )
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const result = await client.callTool({ name, arguments: args })
+      return result as { isError?: boolean; structuredContent: any; content: { type: string; text: string; data: string }[] }
+    }
+    return { client, call }
+  }
+  return { dir, request, connect }
+}
+
+function pdf(pages: number) {
+  const doc = new mupdf.PDFDocument()
+  for (let i = 0; i < pages; i++) doc.insertPage(-1, doc.addPage([0, 0, 200, 300], 0, doc.newDictionary(), ''))
+  return new Uint8Array(doc.saveToBuffer('').asUint8Array())
+}
+const form = (data: Uint8Array<ArrayBuffer>, name: string) => {
+  const body = new FormData()
+  body.set('file', new File([data], name, { type: 'application/pdf' }))
+  return body
+}
+
+test('人が登録した証憑を、エージェントが見て記帳し、取り消すと未処理に戻る', async () => {
+  const { request, connect } = setup()
+  const { client, call } = await connect()
+  const data = pdf(2)
+
+  const uploaded = await request('/api/evidences', { method: 'POST', body: form(data, '領収書.pdf'), headers: { Origin: ORIGIN } })
+  assert.equal(uploaded.status, 200)
+  const { evidence } = (await uploaded.json()) as { evidence: { id: number; registered_by: string; mime_type: string } }
+  assert.deepEqual([evidence.registered_by, evidence.mime_type], ['human', 'application/pdf'])
+
+  const pool = await call('list_evidences', { status: 'unprocessed' })
+  assert.deepEqual(pool.structuredContent.items.map((e: any) => e.id), [evidence.id])
+  assert.deepEqual(JSON.parse(pool.content[0]!.text), pool.structuredContent)
+
+  const view = await call('view_evidence', { id: evidence.id, page: 2 })
+  assert.equal(view.content[1]!.type, 'image')
+  assert.equal(Buffer.from(view.content[1]!.data, 'base64').subarray(0, 2).toString('hex'), 'ffd8')
+  assert.equal((await call('view_evidence', { id: evidence.id, page: 3 })).isError, true)
+
+  await call('update_evidence', { id: evidence.id, date: '2026-07-01', amount: 1100, counterparty: '文具店' })
+  const created = await call('create_transactions', {
+    transactions: [{
+      date: '2026-07-01', description: '文具', counterparty: '文具店', evidence_ids: [evidence.id],
+      debit: [{ account: '消耗品費', amount: 1100 }], credit: [{ account: '現金', amount: 1100 }],
+    }],
+  })
+  const { transaction } = created.structuredContent.results[0]
+  await call('update_transaction', { id: transaction.id, void_reason: '私用' })
+
+  const statement = await (await request('/api/statement?year=2026')).json()
+  assert.deepEqual(statement, (await call('get_statement', { year: 2026 })).structuredContent, 'API と MCP の結果が一致する')
+  assert.equal((statement as any).unprocessed_evidence_count, 1)
+  await client.close()
+})
+
+test('エージェントは発行された URL へ1回だけファイルを送れる', async () => {
+  const { request, connect } = setup()
+  const { client, call } = await connect()
+  const data = pdf(1)
+  const { upload_url } = (await call('create_evidence_upload', { amount: 500 })).structuredContent
+  const send = () => request(new URL(upload_url).pathname, { method: 'POST', body: form(data, 'a.pdf') })
+  const { evidence } = (await (await send()).json()) as any
+  assert.deepEqual([evidence.registered_by, evidence.amount, evidence.sha256], ['agent', 500, sha256(data)])
+  assert.equal((await send()).status, 404)
+
+  const file = await request(`/api/evidences/${evidence.id}/file`)
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), data)
+  await client.close()
+})
+
+test('MCP はトークンがなければ使えず、入力の誤りはエラーとして返す', async () => {
+  const { request, connect } = setup()
+  assert.equal((await request('/mcp', { method: 'POST', body: '{}' })).status, 401)
+  await assert.rejects(connect('wrong'))
+  const { client, call } = await connect()
+  assert.equal((await call('get_transaction', { id: 999 })).isError, true)
+  assert.equal((await call('link_evidence', {})).isError, true)
+  const { tools } = await client.listTools()
+  assert.ok(tools.every((t) => t.description))
+  assert.equal(tools.find((t) => t.name === 'list_evidences')!.annotations!.readOnlyHint, true)
+  assert.ok(!tools.some((t) => /lock/.test(t.name)), '年の固定は人だけが行う')
+  await client.close()
+})
+
+test('他のサイトからの書き込みと、HTML の証憑の実行を防ぐ', async () => {
+  const { request, connect, dir } = setup()
+  const crossSite = await request('/api/evidences', { method: 'POST', body: form(pdf(1), 'a.pdf'), headers: { Origin: 'https://evil.example' } })
+  assert.equal(crossSite.status, 403)
+
+  const { client, call } = await connect()
+  const html = '<script>alert(1)</script>'
+  const { evidence } = (await call('register_evidence', { filename: 'mail.html', mime_type: 'text/html', content: html })).structuredContent
+  const file = await request(`/api/evidences/${evidence.id}/file`)
+  assert.equal(file.headers.get('Content-Type'), 'application/octet-stream')
+  assert.match(file.headers.get('Content-Disposition')!, /^attachment/)
+  assert.equal(file.headers.get('X-Content-Type-Options'), 'nosniff')
+  assert.equal((await call('view_evidence', { id: evidence.id })).content[1]!.text, html)
+
+  // 保存済みのファイルが書き換えられていたら返さない
+  const stored = join(dir, 'evidences', evidence.sha256.slice(0, 2), evidence.sha256)
+  await import('node:fs').then((fs) => fs.chmodSync(stored, 0o644))
+  writeFileSync(stored, 'tampered')
+  assert.equal((await request(`/api/evidences/${evidence.id}/file`)).status, 500)
+  await client.close()
+})
+
+test('OpenAPI 仕様に全エンドポイントが載る', async () => {
+  const { request } = setup()
+  const spec = (await (await request('/api/openapi.json')).json()) as any
+  assert.deepEqual(Object.keys(spec.paths).sort(), [
+    '/accounts', '/evidences', '/evidences/{id}', '/evidences/{id}/file', '/evidences/{id}/preview', '/history', '/ledger',
+    '/statement', '/transactions', '/transactions/{id}', '/trial-balance', '/year-lock',
+  ])
+  assert.ok(spec.components.schemas.Transaction)
+  assert.equal((await request('/api/statement?year=abc')).status, 400)
+})
