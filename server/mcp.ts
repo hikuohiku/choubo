@@ -1,10 +1,26 @@
 // エージェント向けの MCP ツール。スキーマは schema.ts、処理は service.ts と reports.ts にある。
+import { readFileSync } from 'node:fs'
 import { z } from '@hono/zod-openapi'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import * as reports from './reports.ts'
 import * as S from './schema.ts'
 import type { Service } from './service.ts'
 import type { UploadTickets } from './uploads.ts'
+
+/** 接続したアプリに見せる名前とアイコン。Claude は URL と SVG のアイコンを使わないので、web/public/icon.svg を 128px の PNG にして埋め込む。 */
+const SERVER_INFO = {
+  name: 'choubo',
+  title: '帳簿',
+  version: '1.0.0',
+  description: '証憑を見て記帳し、帳簿と決算書用の集計を確認する',
+  icons: [
+    {
+      src: `data:image/png;base64,${readFileSync(new URL('./icon.png', import.meta.url), 'base64')}`,
+      mimeType: 'image/png',
+      sizes: ['128x128'],
+    },
+  ],
+}
 
 const INSTRUCTIONS = `
 個人事業主1人分の帳簿です。人は証憑の登録と帳簿の確認だけを行い、記帳はエージェントが行います。
@@ -30,12 +46,14 @@ const INSTRUCTIONS = `
 - 消費税の区分と税額は持たない。金額はすべて税込の円で書く。
 `.trim()
 
-export function createMcp(service: Service, tickets: UploadTickets) {
+/** publicUrl は、エージェントに返す URL の先頭。省略すると、接続に使われたホスト名から作る。 */
+export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: string) {
   const build = (baseUrl: string) => {
-    const server = new McpServer({ name: 'choubo', version: '1.0.0' }, { instructions: INSTRUCTIONS })
+    const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS })
 
     const tool = <I extends z.ZodObject, O extends z.ZodObject>(
       name: string,
+      title: string,
       description: string,
       inputSchema: I,
       outputSchema: O,
@@ -44,7 +62,7 @@ export function createMcp(service: Service, tickets: UploadTickets) {
       const readOnlyHint = /^(list|get|check)_/.test(name)
       server.registerTool(
         name,
-        { description, inputSchema: inputSchema as z.ZodObject, outputSchema: outputSchema as z.ZodObject, annotations: { readOnlyHint } },
+        { title, description, inputSchema: inputSchema as z.ZodObject, outputSchema: outputSchema as z.ZodObject, annotations: { readOnlyHint } },
         (input) => {
           const output = run(input as z.output<I>) as Record<string, unknown>
           return { content: [{ type: 'text', text: JSON.stringify(output) }], structuredContent: output }
@@ -53,11 +71,12 @@ export function createMcp(service: Service, tickets: UploadTickets) {
     }
 
     // ---- 証憑
-    tool('list_evidences', '証憑を検索する。未処理プールは status = unprocessed。', S.ListEvidences, S.EvidenceList, (q) => service.listEvidences(q))
-    tool('get_evidence', '証憑の情報と、ひも付いた取引・変更履歴を取得する。', S.IdParam, S.EvidenceDetail, ({ id }) => service.getEvidenceDetail(id))
+    tool('list_evidences', '証憑を探す', '証憑を検索する。未処理プールは status = unprocessed。', S.ListEvidences, S.EvidenceList, (q) => service.listEvidences(q))
+    tool('get_evidence', '証憑の詳細を見る', '証憑の情報と、ひも付いた取引・変更履歴を取得する。', S.IdParam, S.EvidenceDetail, ({ id }) => service.getEvidenceDetail(id))
     server.registerTool(
       'view_evidence',
       {
+        title: '証憑の中身を見る',
         description: '証憑の中身を画像（テキスト形式ならテキスト）で見る。PDF は page でページを選ぶ。元ファイルのダウンロード URL も返す。',
         inputSchema: S.IdParam.extend({ page: z.number().int().min(1).default(1) }),
         annotations: { readOnlyHint: true },
@@ -86,7 +105,8 @@ export function createMcp(service: Service, tickets: UploadTickets) {
     )
     tool(
       'create_evidence_upload',
-      '手元のファイルを証憑として登録するための、1回だけ使えるアップロード URL を発行する（15分有効）。返された command の FILE を書き換えて実行する。',
+      '証憑のアップロード URL を発行する',
+      '手元のファイルを証憑として登録するための、1回だけ使えるアップロード URL を発行する（15分有効）。返された command の FILE を書き換えて実行する。画面と同じネットワークから実行する必要がある。',
       S.EvidenceMeta,
       z.object({ upload_url: z.string(), command: z.string() }),
       (meta) => {
@@ -96,7 +116,8 @@ export function createMcp(service: Service, tickets: UploadTickets) {
     )
     tool(
       'register_evidence',
-      'メール本文などの小さなファイル（2 MB 以下）を、内容を直接渡して証憑として登録する。手元にファイルがあるときは create_evidence_upload を使う。',
+      '証憑を登録する',
+      'メール本文などの小さなファイル（2 MB 以下）を、内容を直接渡して証憑として登録する。手元にファイルがあるときは create_evidence_upload を使う。その URL に接続できない大きなファイルは、画面から登録するよう人に頼む。',
       S.EvidenceMeta.extend({
         filename: z.string().min(1).max(200),
         mime_type: z.string().max(100),
@@ -111,6 +132,7 @@ export function createMcp(service: Service, tickets: UploadTickets) {
     )
     tool(
       'update_evidence',
+      '証憑の情報を書き込む',
       '証憑の日付・金額・相手・メモを書き込む。帳簿に関係のない証憑は dismissed_reason を書いて未処理プールから外す。渡した項目だけを変える。',
       S.IdParam.extend(S.UpdateEvidence.shape),
       S.Evidence,
@@ -118,11 +140,12 @@ export function createMcp(service: Service, tickets: UploadTickets) {
     )
 
     // ---- 取引
-    tool('list_transactions', '取引を検索する（日付順）。', S.ListTransactions, S.TransactionList, (q) => service.listTransactions(q))
-    tool('get_transaction', '取引と、ひも付いた証憑・変更履歴を取得する。', S.IdParam, S.TransactionDetail, ({ id }) => service.getTransactionDetail(id))
-    tool('check_sources', '元データの各行が登録済みかを調べる。何も書き込まない。', S.CheckSources, S.CheckSourcesResult, ({ sources }) => service.checkSources(sources))
+    tool('list_transactions', '取引を探す', '取引を検索する（日付順）。', S.ListTransactions, S.TransactionList, (q) => service.listTransactions(q))
+    tool('get_transaction', '取引の詳細を見る', '取引と、ひも付いた証憑・変更履歴を取得する。', S.IdParam, S.TransactionDetail, ({ id }) => service.getTransactionDetail(id))
+    tool('check_sources', '登録済みの明細を調べる', '元データの各行が登録済みかを調べる。何も書き込まない。', S.CheckSources, S.CheckSourcesResult, ({ sources }) => service.checkSources(sources))
     tool(
       'create_transactions',
+      '取引を記帳する',
       '取引をまとめて作る。同じ元データの取引が登録済みなら作らずに existing を返すので、同じ入力で何度呼んでもよい。1件が error でも残りは作る。',
       S.CreateTransactions,
       S.CreateTransactionsResult,
@@ -130,39 +153,43 @@ export function createMcp(service: Service, tickets: UploadTickets) {
     )
     tool(
       'update_transaction',
+      '取引を修正する',
       '取引を修正する。void_reason で取り消しと、その取り消しもできる。渡した項目だけを変える。',
       S.IdParam.extend(S.UpdateTransaction.shape),
       S.Transaction,
       ({ id, ...patch }) => service.updateTransaction(id, patch, 'agent'),
     )
-    tool('link_evidence', '証憑を取引にひも付ける。', S.TransactionEvidence, S.Transaction, (i) => service.linkEvidence(i, 'agent'))
-    tool('unlink_evidence', '証憑と取引のひも付けを外す。', S.TransactionEvidence, S.Transaction, (i) => service.unlinkEvidence(i, 'agent'))
+    tool('link_evidence', '証憑を取引にひも付ける', '証憑を取引にひも付ける。', S.TransactionEvidence, S.Transaction, (i) => service.linkEvidence(i, 'agent'))
+    tool('unlink_evidence', '証憑のひも付けを外す', '証憑と取引のひも付けを外す。', S.TransactionEvidence, S.Transaction, (i) => service.unlinkEvidence(i, 'agent'))
     tool(
       'add_source',
+      '取引に元データを追加する',
       '既存の取引に元データを追加する。証憑から作った取引を後から明細で見つけたときに使うと、その明細から二重に記帳されなくなる。取り消した取引の source は移せる。',
       S.AddSource,
       S.Transaction,
       (i) => service.addSource(i, 'agent'),
     )
-    tool('remove_source', '取引から元データを外す。', S.RemoveSource, S.Transaction, (i) => service.removeSource(i, 'agent'))
+    tool('remove_source', '取引から元データを外す', '取引から元データを外す。', S.RemoveSource, S.Transaction, (i) => service.removeSource(i, 'agent'))
 
     // ---- 勘定科目と帳簿
-    tool('list_accounts', '勘定科目の一覧を取得する。', z.object({}), S.AccountList, () => service.listAccounts())
+    tool('list_accounts', '勘定科目を見る', '勘定科目の一覧を取得する。', z.object({}), S.AccountList, () => service.listAccounts())
     tool(
       'create_account',
+      '勘定科目を追加する',
       '勘定科目を追加する。経費の科目は、青色申告決算書の空欄（6行）に収まる数に抑える。',
       S.CreateAccount,
       S.Account,
       (i) => service.createAccount(i, 'agent'),
     )
-    tool('get_trial_balance', '試算表を取得する。', S.TrialBalanceQuery, S.TrialBalance, (q) => reports.trialBalance(service.db, q))
-    tool('get_ledger', '総勘定元帳を1科目分取得する。', S.LedgerQuery, S.Ledger, (q) => reports.ledger(service.db, q))
-    tool('get_statement', '青色申告決算書に写す科目別の集計を取得する。', S.StatementQuery, S.Statement, (q) => reports.statement(service.db, q))
+    tool('get_trial_balance', '試算表を見る', '試算表を取得する。', S.TrialBalanceQuery, S.TrialBalance, (q) => reports.trialBalance(service.db, q))
+    tool('get_ledger', '総勘定元帳を見る', '総勘定元帳を1科目分取得する。', S.LedgerQuery, S.Ledger, (q) => reports.ledger(service.db, q))
+    tool('get_statement', '決算書用の集計を見る', '青色申告決算書に写す科目別の集計を取得する。', S.StatementQuery, S.Statement, (q) => reports.statement(service.db, q))
 
     return server
   }
 
   return createMcpHandler((ctx) => {
+    if (publicUrl) return build(publicUrl)
     const request = ctx.requestInfo!
     const url = new URL(request.url)
     const proto = request.headers.get('x-forwarded-proto') ?? url.protocol.replace(':', '')

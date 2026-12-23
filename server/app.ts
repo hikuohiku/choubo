@@ -9,9 +9,9 @@ import { UploadTickets } from './uploads.ts'
 
 const digest = (s: string) => createHash('sha256').update(s).digest()
 
-export function createApp(service: Service, mcpToken: string) {
+export function createApp(service: Service, mcpToken: string, publicUrl?: string) {
   const tickets = new UploadTickets()
-  const mcp = createMcp(service, tickets)
+  const mcp = createMcp(service, tickets, publicUrl)
   const expected = digest(`Bearer ${mcpToken}`)
   const app = new Hono()
 

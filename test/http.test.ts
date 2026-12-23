@@ -13,9 +13,9 @@ import { Service } from '../server/service.ts'
 const TOKEN = 'x'.repeat(32)
 const ORIGIN = 'http://choubo.test'
 
-function setup() {
+function setup(publicUrl?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'choubo-'))
-  const app = createApp(new Service(openDatabase(dir), dir), TOKEN)
+  const app = createApp(new Service(openDatabase(dir), dir), TOKEN, publicUrl)
   const request = (path: string, init?: RequestInit) => app.fetch(new Request(ORIGIN + path, init))
   const connect = async (token = TOKEN) => {
     const client = new Client({ name: 'test', version: '1' })
@@ -103,9 +103,19 @@ test('MCP はトークンがなければ使えず、入力の誤りはエラー�
   assert.equal((await call('get_transaction', { id: 999 })).isError, true)
   assert.equal((await call('link_evidence', {})).isError, true)
   const { tools } = await client.listTools()
-  assert.ok(tools.every((t) => t.description))
+  assert.ok(tools.every((t) => t.title && t.description))
+  const info = client.getServerVersion()!
+  assert.equal(info.title, '帳簿')
+  assert.match(info.icons![0]!.src, /^data:image\/png;base64,iVBOR/)
   assert.equal(tools.find((t) => t.name === 'list_evidences')!.annotations!.readOnlyHint, true)
   assert.ok(!tools.some((t) => /lock/.test(t.name)), '年の固定は人だけが行う')
+  await client.close()
+})
+
+test('公開 URL を設定すると、接続に使ったホスト名ではなくその URL を証憑の URL に使う', async () => {
+  const { client, call } = await setup('https://choubo.example').connect()
+  const { upload_url } = (await call('create_evidence_upload')).structuredContent
+  assert.match(upload_url, /^https:\/\/choubo\.example\/api\/uploads\//)
   await client.close()
 })
 
