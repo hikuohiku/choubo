@@ -143,8 +143,9 @@ export type Source = z.infer<typeof Source>
 
 const transactionFields = {
   date: date.describe('取引日 YYYY-MM-DD'),
-  description: text().describe('摘要'),
+  description: text().describe('摘要。何に払ったか（何で受け取ったか）だけを短く書く。例: クラウドサーバー 月額'),
   counterparty: text(200).nullable().describe('取引の相手'),
+  note: text().nullable().describe('メモ。按分の割合と根拠、値引きの内訳、経由した決済サービスなど、摘要に書かない補足'),
   debit: legs.describe('借方。貸方と合計が一致すること'),
   credit: legs.describe('貸方。借方と合計が一致すること'),
 }
@@ -171,7 +172,7 @@ export const ListTransactions = z.object({
   ...amountRange,
   counterparty: z.string().optional().describe('相手（部分一致）'),
   account: z.string().optional().describe('勘定科目名'),
-  text: z.string().optional().describe('摘要・相手（部分一致）'),
+  text: z.string().optional().describe('摘要・相手・メモ（部分一致）'),
   ...paging,
 })
 export const TransactionList = z.object({ items: z.array(Transaction), total: z.number() })
@@ -179,6 +180,7 @@ export const TransactionList = z.object({ items: z.array(Transaction), total: z.
 export const CreateTransaction = z.object({
   ...transactionFields,
   counterparty: transactionFields.counterparty.optional(),
+  note: transactionFields.note.optional(),
   evidence_ids: z.array(id).max(50).default([]).describe('ひも付ける証憑'),
   sources: z
     .array(SourceInput)

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { openDatabase } from '../server/db.ts'
 import { ledger, statement, trialBalance } from '../server/reports.ts'
-import { CreateTransactions, ListEvidences, SourceInput } from '../server/schema.ts'
+import { CreateTransactions, ListEvidences, ListTransactions, SourceInput } from '../server/schema.ts'
 import { Service } from '../server/service.ts'
 
 function setup() {
@@ -124,6 +124,15 @@ test('証憑を日付・金額・相手で検索できる', () => {
   assert.deepEqual(find({ date_from: '2026-05-01', date_to: '2026-05-31', amount_min: '1000', amount_max: '1200', counterparty: 'アマゾン' }), [evidence.id])
   assert.deepEqual(find({ amount_max: '1199' }), [])
   assert.deepEqual(find({ counterparty: '%' }), [])
+})
+
+test('取引のメモは、作成と修正で書けて検索でも見つかる', () => {
+  const s = setup()
+  const [a, b] = create(s, { ...simple('2026-01-05', '通信費', '普通預金', 100), note: '事業割合50%' }, simple('2026-01-06', '通信費', '普通預金', 200))
+  assert.deepEqual([a!.transaction!.note, b!.transaction!.note], ['事業割合50%', null])
+  s.updateTransaction(b!.transaction!.id, { note: '定価300円' }, 'agent')
+  const find = (text: string) => s.listTransactions(ListTransactions.parse({ text })).items.map((t) => t.amount)
+  assert.deepEqual([find('５０％'), find('定価')], [[100], [200]])
 })
 
 test('変更履歴に誰が何を変えたかが残り、履歴と元ファイルは書き換えられない', () => {

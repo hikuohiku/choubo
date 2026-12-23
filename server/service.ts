@@ -315,7 +315,7 @@ export class Service {
       .add('amount <= ?', q.amount_max)
       .add('id IN (SELECT transaction_id FROM legs WHERE account = ?)', q.account)
       .contains(['counterparty'], q.counterparty)
-      .contains(['description', 'counterparty'], q.text)
+      .contains(['description', 'counterparty', 'note'], q.text)
     if (q.status !== 'all') where.add(`void_reason IS ${q.status === 'active' ? '' : 'NOT'} NULL`)
     if (q.evidence !== 'any') where.add(`evidence_ids ${q.evidence === 'with' ? '<>' : '='} '[]'`)
     const { rows, total } = where.select(this.db, TRANSACTIONS, 'date, id', q)
@@ -422,10 +422,11 @@ export class Service {
     this.requireUnlocked(input.date)
     const at = now()
     const { lastInsertRowid } = this.run(
-      'INSERT INTO transactions (date, description, counterparty, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO transactions (date, description, counterparty, note, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       input.date,
       input.description,
       input.counterparty ?? null,
+      input.note ?? null,
       actor,
       at,
       at,

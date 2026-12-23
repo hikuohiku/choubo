@@ -95,7 +95,7 @@ export function Journal({ year, setYear, selected }: YearProps & { selected?: nu
                 <option value="without">証憑なし</option>
               </select>
             </label>
-            <label className="field search"><span>摘要・相手で検索</span><input name="text" type="search" key={text} defaultValue={text} enterKeyHint="search" /></label>
+            <label className="field search"><span>摘要・相手・メモで検索</span><input name="text" type="search" key={text} defaultValue={text} enterKeyHint="search" /></label>
           </form>
         }
       >
@@ -145,6 +145,7 @@ function TransactionPanel({ id, setYear, close }: { id: number; setYear: YearPro
               </tbody>
             </table>
           </div>
+          {t.note && <Section title="メモ"><p>{t.note}</p></Section>}
           <Section title="証憑">
             {data.evidences.length === 0 ? <p>証憑はありません。</p> : data.evidences.map((e) => (
               <div key={e.id}><Preview evidence={e} /><a href={`#/evidences/${e.id}`}>証憑 #{e.id} の詳細</a></div>

@@ -108,6 +108,7 @@ const MIGRATIONS = [
   CREATE TRIGGER transactions_no_delete BEFORE DELETE ON transactions
     BEGIN SELECT RAISE(ABORT, '取引は削除できません'); END;
   `,
+  'ALTER TABLE transactions ADD COLUMN note TEXT',
 ]
 
 /** DB を開き、未適用のスキーマ変更と初期の勘定科目を反映する。 */
