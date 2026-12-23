@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Evidence, HistoryEntry, Leg, Transaction } from '../server/schema.ts'
-import { api, dateTime, useLoad, yen } from './lib.ts'
+import { decodeText, parseCsv } from '../server/text.ts'
+import { api, dateTime, parseResponse, useLoad, yen } from './lib.ts'
 
 export const Failure = ({ message }: { message?: string }) => (message ? <p className="failure" role="alert">{message}</p> : null)
 
@@ -109,7 +110,51 @@ export function Thumbnail({ evidence }: { evidence: Evidence }) {
   return <img className="thumbnail" loading="lazy" alt="" src={`/api/evidences/${evidence.id}/preview?size=thumbnail`} onError={() => setFailed(true)} />
 }
 
-export function Preview({ id }: { id: number }) {
+export function Preview({ evidence }: { evidence: Evidence }) {
+  const csv = evidence.mime_type === 'text/csv' || /\.csv$/i.test(evidence.filename)
+  return csv || evidence.mime_type.startsWith('text/') ? <TextPreview id={evidence.id} csv={csv} /> : <ImagePreview id={evidence.id} />
+}
+
+const FileLink = ({ id }: { id: number }) => <a href={`/api/evidences/${id}/file`} target="_blank" rel="noreferrer">元ファイルを開く</a>
+
+function TextPreview({ id, csv }: { id: number; csv: boolean }) {
+  const { data, error } = useLoad(async () => {
+    const res = await api.evidences[':id'].file.$get({ param: { id: String(id) } })
+    if (!res.ok) await parseResponse(res)
+    return decodeText(new Uint8Array(await res.arrayBuffer()))
+  }, [id])
+  return (
+    <figure className="preview">
+      <Failure message={error} />
+      {data !== undefined && (
+        <div className="text" tabIndex={0} role="region" aria-label="証憑の内容">{csv ? <CsvTable rows={parseCsv(data)} /> : <pre>{data}</pre>}</div>
+      )}
+      <figcaption><FileLink id={id} /></figcaption>
+    </figure>
+  )
+}
+
+/** 列がそろった最初の行を見出しにする。その前に会員情報などの行があれば、そのまま並べる。 */
+function CsvTable({ rows }: { rows: string[][] }) {
+  const columns = Math.max(...rows.map((row) => row.length))
+  const heading = rows.findIndex((row) => row.length === columns)
+  return (
+    <table className="ledger">
+      <tbody>
+        {rows.map((row, i) => (
+          <tr key={i}>
+            {row.map((value, j) => {
+              const Cell = i === heading ? 'th' : 'td'
+              return <Cell key={j} colSpan={j === row.length - 1 ? columns - j : undefined}>{value}</Cell>
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function ImagePreview({ id }: { id: number }) {
   const [page, setPage] = useState(1)
   const { data } = useLoad(async () => {
     const res = await api.evidences[':id'].preview.$get({ param: { id: String(id) }, query: { page: String(page) } })
@@ -128,7 +173,7 @@ export function Preview({ id }: { id: number }) {
             <button disabled={page === data.pages} onClick={() => setPage(page + 1)}>次へ</button>
           </span>
         )}
-        <a href={`/api/evidences/${id}/file`} target="_blank" rel="noreferrer">元ファイルを開く</a>
+        <FileLink id={id} />
       </figcaption>
     </figure>
   )

@@ -189,7 +189,7 @@ export function EvidenceDetail({ id }: { id: number }) {
   return (
     <Page title={title} controls={<span className={`tag ${e.status}`}>{evidenceStatus[e.status]}</span>}>
       <div className="split">
-        <Preview id={id} />
+        <Preview evidence={e} />
         <div>
           {readByAgent && <p className="sub">日付・金額・相手はエージェントが読み取りました。</p>}
           <form className="filters" onSubmit={save} key={JSON.stringify([e.date, e.amount, e.counterparty, e.note])}>

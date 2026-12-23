@@ -84,6 +84,11 @@ input, select, textarea { width: 100%; min-height: 46px; padding: 8px 10px; font
 .split .filters { margin-top: 8px; }
 .preview { display: flex; flex-direction: column; gap: 4px; }
 .preview img { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto; border-radius: 6px; }
+.preview .text { max-height: 45vh; overflow: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); font-size: 13px; }
+.preview pre { margin: 0; padding: 12px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.preview .ledger { border: 0; }
+.preview .ledger th { position: sticky; top: 0; background: var(--tint); color: var(--green); font-weight: 700; }
+.preview .ledger :is(th, td) { white-space: nowrap; }
 .preview figcaption { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 12px; font-size: 14px; line-height: 32px; }
 .preview figcaption button { min-height: 44px; font-size: 14px; }
 .card { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--sheet); color: var(--ink); text-decoration: none; }
@@ -200,6 +205,7 @@ input, select, textarea { width: 100%; min-height: 46px; padding: 8px 10px; font
   .photos { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 16px 12px; }
   .split { grid-template-columns: 1fr 1fr; gap: 28px; }
   .split .preview img { max-height: 75vh; margin: 0; }
+  .split .preview .text { max-height: 75vh; }
   .split .preview figcaption { justify-content: flex-start; }
   .page:has(> .split) > .filters, form.filters { max-width: 640px; }
   .page.fill { padding-bottom: 24px; }

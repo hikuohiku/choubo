@@ -147,7 +147,7 @@ function TransactionPanel({ id, setYear, close }: { id: number; setYear: YearPro
           </div>
           <Section title="証憑">
             {data.evidences.length === 0 ? <p>証憑はありません。</p> : data.evidences.map((e) => (
-              <div key={e.id}><Preview id={e.id} /><a href={`#/evidences/${e.id}`}>証憑 #{e.id} の詳細</a></div>
+              <div key={e.id}><Preview evidence={e} /><a href={`#/evidences/${e.id}`}>証憑 #{e.id} の詳細</a></div>
             ))}
           </Section>
           {t.sources.length > 0 && (

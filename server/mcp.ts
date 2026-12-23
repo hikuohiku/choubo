@@ -5,6 +5,7 @@ import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import * as reports from './reports.ts'
 import * as S from './schema.ts'
 import type { Service } from './service.ts'
+import { decodeText } from './text.ts'
 import type { UploadTickets } from './uploads.ts'
 
 /** 接続したアプリに見せる名前とアイコン。Claude は URL と SVG のアイコンを使わないので、web/public/icon.svg を 128px の PNG にして埋め込む。 */
@@ -109,7 +110,7 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
           return { content: [text(`証憑 #${id}\n${file}`), { type: 'image', data: Buffer.from(data).toString('base64'), mimeType: 'image/webp' }] }
         }
         if (evidence.mime_type.startsWith('text/') || evidence.mime_type === 'message/rfc822') {
-          return { content: [text(`証憑 #${id}\n${file}`), text(new TextDecoder().decode(data.subarray(0, 100_000)))] }
+          return { content: [text(`証憑 #${id}\n${file}`), text(decodeText(data).slice(0, 100_000))] }
         }
         return { content: [text(`証憑 #${id} は画像にできない形式です。元ファイルをダウンロードして確認してください。\n${file}`)] }
       },
