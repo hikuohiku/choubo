@@ -105,9 +105,9 @@ export function createApi(service: Service, tickets: UploadTickets) {
           404: { description: '画像にできない形式、またはページがない', content: { 'application/json': { schema: S.ErrorBody } } },
         },
       }),
-      (c) => {
+      async (c) => {
         const { page, size } = c.req.valid('query')
-        const { preview } = service.previewEvidence(c.req.valid('param').id, page, size === 'full' ? 1600 : 400)
+        const { preview } = await service.previewEvidence(c.req.valid('param').id, page, size === 'full' ? 1600 : 400)
         if (!preview?.jpeg) return c.json({ error: 'プレビューを表示できません' }, 404)
         return new Response(preview.jpeg, {
           headers: {

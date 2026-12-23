@@ -1,7 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import * as mupdf from 'mupdf'
+import { type Canvas, createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas'
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+
+const { resolve } = createRequire(import.meta.url)
+const PDFJS = dirname(resolve('pdfjs-dist/package.json'))
+// PDF に埋め込まれていないフォントの代わりに使う。ないと、その文字が黙って消える
+for (const file of ['400Regular/BIZUDGothic_400Regular.ttf', '700Bold/BIZUDGothic_700Bold.ttf']) {
+  GlobalFonts.registerFromPath(resolve(`@expo-google-fonts/biz-udgothic/${file}`), 'sans-serif')
+}
 
 export const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
 
@@ -43,27 +52,60 @@ export function sniffMimeType(data: Uint8Array): string | undefined {
   if (head.startsWith('%PDF-')) return 'application/pdf'
 }
 
-// mupdf が描画できる形式
-const RENDERABLE = ['image/jpeg', 'image/png', 'image/gif', 'application/pdf']
+const IMAGES = ['image/jpeg', 'image/png', 'image/gif']
+
+let rendering: Promise<unknown> = Promise.resolve()
 
 /** 証憑の1ページを、長辺が maxSize 以下の JPEG にする。描画できない形式なら undefined を返す。 */
-// ponytail: 同期処理なので描画中（数百 ms）は他の応答が待つ。同時に使う人が増えたら worker_threads に移す
-export function renderPage(data: Uint8Array, mimeType: string, page: number, maxSize: number) {
-  if (!RENDERABLE.includes(mimeType)) return undefined
-  const doc = mupdf.Document.openDocument(data, mimeType)
+// 一覧のサムネイルが同時に来てもメモリが足りるように、1件ずつ描画する
+// ponytail: PDF の描画中は他の応答も待つ。同時に使う人が増えたら worker_threads に移す
+export function renderPage(...args: Parameters<typeof render>) {
+  const result = rendering.then(() => render(...args))
+  rendering = result.catch(() => {})
+  return result
+}
+
+async function render(data: Uint8Array, mimeType: string, page: number, maxSize: number) {
+  if (IMAGES.includes(mimeType)) {
+    if (page > 1) return { pages: 1, jpeg: undefined }
+    const image = await loadImage(data)
+    const scale = Math.min(maxSize / Math.max(image.width, image.height), 1)
+    const canvas = whiteCanvas(image.width * scale, image.height * scale)
+    const context = canvas.getContext('2d')
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    return { pages: 1, jpeg: await toJpeg(canvas) }
+  }
+  if (mimeType !== 'application/pdf') return undefined
+  const task = getDocument({
+    data: data.slice(), // pdf.js は渡した配列を空にする
+    cMapUrl: `${PDFJS}/cmaps/`,
+    standardFontDataUrl: `${PDFJS}/standard_fonts/`,
+    wasmUrl: `${PDFJS}/wasm/`,
+    iccUrl: `${PDFJS}/iccs/`,
+    useSystemFonts: true,
+    verbosity: 0,
+  })
   try {
-    const pages = doc.countPages()
-    if (page > pages) return { pages, jpeg: undefined }
-    const p = doc.loadPage(page - 1)
-    const [x0, y0, x1, y1] = p.getBounds()
-    const fit = maxSize / Math.max(x1 - x0, y1 - y0)
-    const scale = mimeType === 'application/pdf' ? fit : Math.min(fit, 1)
-    const pixmap = p.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false, true)
-    const jpeg = new Uint8Array(pixmap.asJPEG(85, false))
-    pixmap.destroy()
-    p.destroy()
-    return { pages, jpeg }
+    const doc = await task.promise
+    if (page > doc.numPages) return { pages: doc.numPages, jpeg: undefined }
+    const p = await doc.getPage(page)
+    const { width, height } = p.getViewport({ scale: 1 })
+    const viewport = p.getViewport({ scale: maxSize / Math.max(width, height) })
+    const canvas = whiteCanvas(viewport.width, viewport.height)
+    await p.render({ canvas: canvas as never, viewport }).promise
+    return { pages: doc.numPages, jpeg: await toJpeg(canvas) }
   } finally {
-    doc.destroy()
+    await task.destroy()
   }
 }
+
+function whiteCanvas(width: number, height: number): Canvas {
+  const canvas = createCanvas(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)))
+  const context = canvas.getContext('2d')
+  context.fillStyle = '#fff'
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  return canvas
+}
+
+const toJpeg = async (canvas: Canvas) => new Uint8Array(await canvas.encode('jpeg', 85))

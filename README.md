@@ -71,4 +71,4 @@ claude mcp add --transport http choubo https://choubo.<tailnet>.ts.net/mcp \
 
 ## ライセンス
 
-AGPL-3.0。証憑を画像にする [MuPDF](https://mupdf.com/) に合わせている。
+MIT。

@@ -4,10 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import * as mupdf from 'mupdf'
 import { createApp } from '../server/app.ts'
 import { openDatabase } from '../server/db.ts'
-import { sha256 } from '../server/files.ts'
+import { renderPage, sha256 } from '../server/files.ts'
 import { Service } from '../server/service.ts'
 
 const TOKEN = 'x'.repeat(32)
@@ -34,10 +33,20 @@ function setup(publicUrl?: string) {
   return { dir, request, connect }
 }
 
-function pdf(pages: number) {
-  const doc = new mupdf.PDFDocument()
-  for (let i = 0; i < pages; i++) doc.insertPage(-1, doc.addPage([0, 0, 200, 300], 0, doc.newDictionary(), ''))
-  return new Uint8Array(doc.saveToBuffer('').asUint8Array())
+// 日本語フォントを埋め込んでいない PDF
+function pdf(pages: number, text = '') {
+  const hex = Buffer.from(text, 'utf16le').swap16().toString('hex')
+  const content = `BT /F 40 Tf 20 200 Td <${hex}> Tj ET`
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    `<</Type/Pages/Count ${pages}/Kids[${Array.from({ length: pages }, (_, i) => `${i + 7} 0 R`).join(' ')}]>>`,
+    '<</Type/Font/Subtype/Type0/BaseFont/MS-Gothic/Encoding/UniJIS-UTF16-H/DescendantFonts[4 0 R]>>',
+    '<</Type/Font/Subtype/CIDFontType2/BaseFont/MS-Gothic/CIDSystemInfo<</Registry(Adobe)/Ordering(Japan1)/Supplement 2>>/FontDescriptor 6 0 R>>',
+    `<</Length ${content.length}>>stream\n${content}\nendstream`,
+    '<</Type/FontDescriptor/FontName/MS-Gothic/Flags 4/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 859/Descent -141/CapHeight 700/StemV 80>>',
+    ...Array<string>(pages).fill('<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]/Resources<</Font<</F 3 0 R>>>>/Contents 5 0 R>>'),
+  ]
+  return new Uint8Array(Buffer.from(`%PDF-1.7\n${objects.map((o, i) => `${i + 1} 0 obj${o}endobj\n`).join('')}trailer<</Root 1 0 R>>\n%%EOF`))
 }
 const form = (data: Uint8Array<ArrayBuffer>, name: string) => {
   const body = new FormData()
@@ -78,6 +87,13 @@ test('人が登録した証憑を、エージェントが見て記帳し、取�
   assert.deepEqual(statement, (await call('get_statement', { year: 2026 })).structuredContent, 'API と MCP の結果が一致する')
   assert.equal((statement as any).unprocessed_evidence_count, 1)
   await client.close()
+})
+
+test('フォントを埋め込んでいない PDF でも、日本語の文字が画像に出る', async () => {
+  const size = async (text: string) => (await renderPage(pdf(1, text), 'application/pdf', 1, 400))!.jpeg!.length
+  // 描けない文字は、何も出ないか、どれも同じ形になる
+  const [blank, a, b] = [await size(''), await size('領収書'), await size('髙㈱ｶ')]
+  assert.ok(a > blank * 1.2 && b > blank * 1.2 && a !== b, `${blank}, ${a}, ${b}`)
 })
 
 test('エージェントは発行された URL へ1回だけファイルを送れる', async () => {

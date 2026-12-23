@@ -81,8 +81,8 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
         inputSchema: S.IdParam.extend({ page: z.number().int().min(1).default(1) }),
         annotations: { readOnlyHint: true },
       },
-      ({ id, page }) => {
-        const { evidence, data, preview } = service.previewEvidence(id, page, 1600)
+      async ({ id, page }) => {
+        const { evidence, data, preview } = await service.previewEvidence(id, page, 1600)
         const file = `${evidence.filename}（${evidence.mime_type}）\n元ファイル: ${baseUrl}/api/evidences/${id}/file`
         const text = (s: string) => ({ type: 'text' as const, text: s })
         if (preview?.jpeg) {

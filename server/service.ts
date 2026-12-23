@@ -250,11 +250,11 @@ export class Service {
     return { evidence, data: readFile(this.dataDir, evidence.sha256) }
   }
 
-  previewEvidence(id: number, page: number, maxSize: number) {
+  async previewEvidence(id: number, page: number, maxSize: number) {
     const { evidence, data } = this.readEvidenceFile(id)
-    let preview: ReturnType<typeof renderPage>
+    let preview: Awaited<ReturnType<typeof renderPage>>
     try {
-      preview = renderPage(data, evidence.mime_type, page, maxSize)
+      preview = await renderPage(data, evidence.mime_type, page, maxSize)
     } catch {
       // 壊れたファイルやパスワード付き PDF も、描画できない形式と同じ扱いにする
     }
