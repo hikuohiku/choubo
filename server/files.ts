@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { type Canvas, createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas'
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { csvHeading, decodeText, parseCsv } from './text.ts'
 
 const { resolve } = createRequire(import.meta.url)
 const PDFJS = dirname(resolve('pdfjs-dist/package.json'))
@@ -100,6 +101,54 @@ async function render(data: Uint8Array, mimeType: string, page: number, maxSize:
   } finally {
     await task.destroy()
   }
+}
+
+const THUMBNAIL = 400
+const LINE = 34
+
+/** CSV とテキストの先頭を、正方形の JPEG にする。CSV は見出しの行から、罫線付きで描く。 */
+export function renderTextThumbnail(data: Uint8Array<ArrayBuffer>, kind: 'csv' | 'text') {
+  const canvas = whiteCanvas(THUMBNAIL, THUMBNAIL)
+  const context = canvas.getContext('2d')
+  const text = decodeText(data)
+  const count = Math.ceil(THUMBNAIL / LINE)
+  const baseline = (row: number) => row * LINE + 25
+  context.font = '22px sans-serif'
+  context.fillStyle = '#16241d'
+  if (kind === 'text') {
+    const lines: string[] = []
+    for (const paragraph of text.split(/[\r\n]+/)) {
+      if (lines.length >= count) break
+      if (!paragraph.trim()) continue
+      lines.push('')
+      for (const char of paragraph.slice(0, 1000)) {
+        if (context.measureText(lines.at(-1) + char).width > THUMBNAIL - 24) lines.push('')
+        lines[lines.length - 1] += char
+      }
+    }
+    lines.slice(0, count).forEach((line, i) => context.fillText(line, 12, baseline(i)))
+    return toJpeg(canvas)
+  }
+  const all = parseCsv(text)
+  const rows = all.slice(Math.max(0, csvHeading(all))).slice(0, count)
+  context.fillStyle = '#e1eee6'
+  context.fillRect(0, 0, THUMBNAIL, LINE)
+  for (let column = 0, x = 0; x < THUMBNAIL && column < (rows[0]?.length ?? 0); column++) {
+    const width = Math.min(Math.max(...rows.map((row) => context.measureText(row[column] ?? '').width)), 200) + 20
+    context.save()
+    context.beginPath()
+    context.rect(x, 0, width - 6, THUMBNAIL)
+    context.clip()
+    context.fillStyle = '#16241d'
+    rows.forEach((row, i) => context.fillText(row[column] ?? '', x + 10, baseline(i)))
+    context.restore()
+    x += width
+    context.fillStyle = '#c3d8cc'
+    context.fillRect(x, 0, 2, THUMBNAIL)
+  }
+  context.fillStyle = '#c3d8cc'
+  for (let y = LINE; y < THUMBNAIL; y += LINE) context.fillRect(0, y, THUMBNAIL, 2)
+  return toJpeg(canvas)
 }
 
 function whiteCanvas(width: number, height: number): Canvas {

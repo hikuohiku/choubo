@@ -190,6 +190,21 @@ test('他のサイトからの書き込みと、HTML の証憑の実行を防ぐ
   await client.close()
 })
 
+test('CSV とテキストの証憑も、一覧に出す画像ができる', async () => {
+  const { request, connect } = setup()
+  const { client, call } = await connect()
+  const sizes = []
+  for (const [filename, content] of [['a.csv', '会員,1\n日付,金額,店\n7/1,500,文具店'], ['a.txt', '合計 500円\n'.repeat(50)], ['b.csv', ' '], ['b.txt', '\n']] as const) {
+    const { evidence } = (await call('register_evidence', { ...META, filename, mime_type: filename.endsWith('csv') ? 'text/csv' : 'text/plain', content })).structuredContent
+    const res = await request(`/api/evidences/${evidence.id}/preview?size=thumbnail`)
+    const image = new Uint8Array(await res.arrayBuffer())
+    assert.deepEqual([res.status, image[0], image[1]], [200, 0xff, 0xd8], filename)
+    sizes.push(image.length)
+  }
+  assert.ok(sizes[0]! > sizes[2]! && sizes[1]! > sizes[3]!, String(sizes))
+  await client.close()
+})
+
 test('OpenAPI 仕様に全エンドポイントが載る', async () => {
   const { request } = setup()
   const spec = (await (await request('/api/openapi.json')).json()) as any

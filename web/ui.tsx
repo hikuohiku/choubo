@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Evidence, HistoryEntry, Leg, Transaction } from '../server/schema.ts'
-import { decodeText, parseCsv } from '../server/text.ts'
+import { csvHeading, decodeText, parseCsv, textKind } from '../server/text.ts'
 import { api, dateTime, parseResponse, useLoad, yen } from './lib.ts'
 
 export const Failure = ({ message }: { message?: string }) => (message ? <p className="failure" role="alert">{message}</p> : null)
@@ -111,8 +111,8 @@ export function Thumbnail({ evidence }: { evidence: Evidence }) {
 }
 
 export function Preview({ evidence }: { evidence: Evidence }) {
-  const csv = evidence.mime_type === 'text/csv' || /\.csv$/i.test(evidence.filename)
-  return csv || evidence.mime_type.startsWith('text/') ? <TextPreview id={evidence.id} csv={csv} /> : <ImagePreview id={evidence.id} />
+  const kind = textKind(evidence)
+  return kind ? <TextPreview id={evidence.id} csv={kind === 'csv'} /> : <ImagePreview id={evidence.id} />
 }
 
 const FileLink = ({ id }: { id: number }) => <a href={`/api/evidences/${id}/file`} target="_blank" rel="noreferrer">元ファイルを開く</a>
@@ -134,10 +134,9 @@ function TextPreview({ id, csv }: { id: number; csv: boolean }) {
   )
 }
 
-/** 列がそろった最初の行を見出しにする。その前に会員情報などの行があれば、そのまま並べる。 */
 function CsvTable({ rows }: { rows: string[][] }) {
   const columns = Math.max(...rows.map((row) => row.length))
-  const heading = rows.findIndex((row) => row.length === columns)
+  const heading = csvHeading(rows)
   return (
     <table className="ledger">
       <tbody>

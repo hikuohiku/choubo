@@ -122,7 +122,8 @@ export function createApi(service: Service, tickets: UploadTickets) {
       }),
       async (c) => {
         const { page, size } = c.req.valid('query')
-        const { preview } = await service.previewEvidence(c.req.valid('param').id, page, size === 'full' ? 1600 : 400)
+        const { id } = c.req.valid('param')
+        const preview = size === 'thumbnail' ? await service.thumbnailOf(id) : (await service.previewEvidence(id, page, 1600)).preview
         if (!preview?.jpeg) return c.json({ error: 'プレビューを表示できません' }, 404)
         return new Response(preview.jpeg, {
           headers: {

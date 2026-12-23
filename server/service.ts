@@ -2,8 +2,9 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type { z } from '@hono/zod-openapi'
 import { SALES } from './accounts.ts'
 import { norm } from './db.ts'
-import { readFile, renderPage, saveFile, sniffMimeType } from './files.ts'
+import { readFile, renderPage, renderTextThumbnail, saveFile, sniffMimeType } from './files.ts'
 import type * as S from './schema.ts'
+import { textKind } from './text.ts'
 
 /** 利用者（人・エージェント）に理由を伝えるエラー。 */
 export class AppError extends Error {
@@ -259,6 +260,14 @@ export class Service {
       // 壊れたファイルやパスワード付き PDF も、描画できない形式と同じ扱いにする
     }
     return { evidence, data, preview }
+  }
+
+  /** 一覧に出す画像。描画できない形式なら undefined を返す。 */
+  async thumbnailOf(id: number) {
+    const { evidence, data } = this.readEvidenceFile(id)
+    const kind = textKind(evidence)
+    if (kind) return { pages: 1, jpeg: await renderTextThumbnail(data, kind) }
+    return (await this.previewEvidence(id, 1, 400)).preview
   }
 
   // ---- 取引
