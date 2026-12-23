@@ -48,6 +48,7 @@ function pdf(pages: number, text = '') {
   ]
   return new Uint8Array(Buffer.from(`%PDF-1.7\n${objects.map((o, i) => `${i + 1} 0 obj${o}endobj\n`).join('')}trailer<</Root 1 0 R>>\n%%EOF`))
 }
+const META = { date: '2026-07-01', amount: 500, counterparty: '文具店' }
 const form = (data: Uint8Array<ArrayBuffer>, name: string) => {
   const body = new FormData()
   body.set('file', new File([data], name, { type: 'application/pdf' }))
@@ -100,7 +101,7 @@ test('エージェントは発行された URL へ1回だけファイルを送�
   const { request, connect } = setup()
   const { client, call } = await connect()
   const data = pdf(1)
-  const { upload_url } = (await call('create_evidence_upload', { amount: 500 })).structuredContent
+  const { upload_url } = (await call('create_evidence_upload', META)).structuredContent
   const send = () => request(new URL(upload_url).pathname, { method: 'POST', body: form(data, 'a.pdf') })
   const { evidence } = (await (await send()).json()) as any
   assert.deepEqual([evidence.registered_by, evidence.amount, evidence.sha256], ['agent', 500, sha256(data)])
@@ -128,10 +129,42 @@ test('MCP はトークンがなければ使えず、入力の誤りはエラー�
   await client.close()
 })
 
-test('公開 URL を設定すると、接続に使ったホスト名ではなくその URL を証憑の URL に使う', async () => {
+test('アップロード URL は接続に使ったホスト名で、元ファイルの URL は PUBLIC_URL で作る', async () => {
   const { client, call } = await setup('https://choubo.example').connect()
-  const { upload_url } = (await call('create_evidence_upload')).structuredContent
-  assert.match(upload_url, /^https:\/\/choubo\.example\/api\/uploads\//)
+  const { upload_url } = (await call('create_evidence_upload', META)).structuredContent
+  assert.ok(upload_url.startsWith(`${ORIGIN}/api/uploads/`))
+  const { evidence } = (await call('register_evidence', { ...META, filename: 'a.csv', mime_type: 'text/csv', content: 'a' })).structuredContent
+  assert.match((await call('view_evidence', { id: evidence.id })).content[0]!.text, /https:\/\/choubo\.example\/api\/evidences\//)
+  await client.close()
+})
+
+test('アップロード URL は、有効でなければ本文を読まず、大きすぎるファイルを断る', async () => {
+  const { request, connect } = setup()
+  const { client, call } = await connect()
+  const issue = async () => new URL((await call('create_evidence_upload', META)).structuredContent.upload_url).pathname
+  const upload = async (data: string | Uint8Array<ArrayBuffer>, name: string) => {
+    const body = new FormData()
+    body.set('file', new File([data], name))
+    return request(await issue(), { method: 'POST', body })
+  }
+
+  let read = 0
+  const endless = new ReadableStream({ pull: (c) => (read++, c.enqueue(new Uint8Array(1024 * 1024))) }, { highWaterMark: 0 })
+  const stream = (path: string) => request(path, { method: 'POST', body: endless, duplex: 'half' } as RequestInit)
+  assert.equal((await stream('/api/uploads/unknown')).status, 404)
+  assert.equal(read, 0)
+  assert.equal((await stream(await issue())).status, 413)
+  assert.ok(read <= 22, `${read} MB`)
+
+  const huge = new Uint8Array(21 * 1024 * 1024)
+  huge.set(pdf(1))
+  assert.equal((await upload(huge, 'a.pdf')).status, 413)
+  assert.equal((await call('list_evidences')).structuredContent.total, 0)
+
+  for (const [name, type] of [['明細.CSV', 'text/csv'], ['a.eml', 'message/rfc822']] as const) {
+    const res = await upload(`From: ${name}`, name)
+    assert.equal(((await res.json()) as any).evidence.mime_type, type)
+  }
   await client.close()
 })
 
@@ -142,7 +175,7 @@ test('他のサイトからの書き込みと、HTML の証憑の実行を防ぐ
 
   const { client, call } = await connect()
   const html = '<script>alert(1)</script>'
-  const { evidence } = (await call('register_evidence', { filename: 'mail.html', mime_type: 'text/html', content: html })).structuredContent
+  const { evidence } = (await call('register_evidence', { ...META, filename: 'mail.html', mime_type: 'text/html', content: html })).structuredContent
   const file = await request(`/api/evidences/${evidence.id}/file`)
   assert.equal(file.headers.get('Content-Type'), 'application/octet-stream')
   assert.match(file.headers.get('Content-Disposition')!, /^attachment/)

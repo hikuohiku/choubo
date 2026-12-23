@@ -26,12 +26,24 @@ const INSTRUCTIONS = `
 個人事業主1人分の帳簿です。人は証憑の登録と帳簿の確認だけを行い、記帳はエージェントが行います。
 
 ## 用語
-- 証憑: 領収書・請求書などの元ファイル。登録すると未処理プール（status = unprocessed）に入り、取引にひも付けるか対象外にすると出る。
+- 証憑: 取引があったことを第三者に示す元ファイル。領収書、請求書など。登録すると未処理プール（status = unprocessed）に入り、取引にひも付けるか対象外にすると出る。
 - 取引: 帳簿の1行で、1つの仕訳。借方と貸方に複数の科目を書ける。証憑は0件でも複数でもよい。
 - source: 取引をどこから作ったか。同じ元データから取引を二重に作らないための照合にも使う。
 
+## 証憑の登録
+証憑は、取引があったことを後から税務署などに示すために残す。エージェントが書いたテキストは、その証拠にならない。相手が発行したファイルを、手を加えずに登録する。次の順で、手に入る最上位のものを選ぶ。
+1. 相手が発行したファイル。紙の領収書の写真、領収書・請求書の PDF、メールに添付された PDF など。
+2. カード会社・銀行・決済サービスから公式にダウンロードした明細（CSV や PDF）。
+3. メール本文。領収書が本文にしかないときだけ登録する。先頭に送信元・日時・件名を付け、本文は省略も要約もしない。
+
+- メールに PDF が添付されていたら、PDF をダウンロードし、create_evidence_upload で登録する。本文は登録しない。PDF を取り出せないときは、本文で代用したり「PDF はメールにある」と note に書いたりせず、画面から登録するよう人に頼む。
+- カード会員サイトなどの画面を書き写したテキストや、メールを要約したテキストは登録しない。上のどれも手に入らないときは証憑を作らず、取引の摘要か会話で人に伝える。
+- 登録する前に中身を読み、日付・金額・相手を入れて登録する。複数の取引が載った明細は、期間の末日と、帳簿にひも付ける行の合計額を入れる。
+- 発行された単位のまま、1ファイルを1件の証憑として登録する。何か月分もの明細を1つにまとめない。
+- 取引との対応は link_evidence で付ける。1つの証憑を複数の取引にひも付けてもよい。note に取引番号や作業メモを書かない。note に書くのは、人が決めた理由（用途、按分、同席者など）と外貨額だけにする。
+
 ## 進め方
-1. list_evidences（status = unprocessed）で未処理プールを見る。view_evidence で中身を読み、update_evidence で日付・金額・相手を埋める。
+1. list_evidences（status = unprocessed）で未処理プールを見る。view_evidence で中身を読み、日付・金額・相手が空なら update_evidence で埋める。
 2. list_transactions で同じ取引を探す（金額と、前後の日付）。あれば link_evidence、なければ create_transactions で作る。
 3. 明細から記帳するときは、先に check_sources で未登録の行だけに絞ってから create_transactions を呼ぶ。
 4. create_transactions が similar を返したら、同じ取引を二重に記帳していないか確かめる。
@@ -46,9 +58,9 @@ const INSTRUCTIONS = `
 - 消費税の区分と税額は持たない。金額はすべて税込の円で書く。
 `.trim()
 
-/** publicUrl は、エージェントに返す URL の先頭。省略すると、接続に使われたホスト名から作る。 */
+/** publicUrl は、エージェントに返す元ファイルの URL の先頭。省略すると、アップロード URL と同じく、接続に使われたホスト名から作る。 */
 export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: string) {
-  const build = (baseUrl: string) => {
+  const build = (origin: string) => {
     const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS })
 
     const tool = <I extends z.ZodObject, O extends z.ZodObject>(
@@ -83,7 +95,7 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
       },
       async ({ id, page }) => {
         const { evidence, data, preview } = await service.previewEvidence(id, page, 1600)
-        const file = `${evidence.filename}（${evidence.mime_type}）\n元ファイル: ${baseUrl}/api/evidences/${id}/file`
+        const file = `${evidence.filename}（${evidence.mime_type}）\n元ファイル: ${publicUrl ?? origin}/api/evidences/${id}/file`
         const text = (s: string) => ({ type: 'text' as const, text: s })
         if (preview?.jpeg) {
           return {
@@ -97,7 +109,7 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
         if (evidence.mime_type === 'image/webp') {
           return { content: [text(`証憑 #${id}\n${file}`), { type: 'image', data: Buffer.from(data).toString('base64'), mimeType: 'image/webp' }] }
         }
-        if (evidence.mime_type.startsWith('text/')) {
+        if (evidence.mime_type.startsWith('text/') || evidence.mime_type === 'message/rfc822') {
           return { content: [text(`証憑 #${id}\n${file}`), text(new TextDecoder().decode(data.subarray(0, 100_000)))] }
         }
         return { content: [text(`証憑 #${id} は画像にできない形式です。元ファイルをダウンロードして確認してください。\n${file}`)] }
@@ -106,21 +118,21 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
     tool(
       'create_evidence_upload',
       '証憑のアップロード URL を発行する',
-      '手元のファイルを証憑として登録するための、1回だけ使えるアップロード URL を発行する（15分有効）。返された command の FILE を書き換えて実行する。画面と同じネットワークから実行する必要がある。',
+      '発行されたファイルやダウンロードした明細を、そのまま証憑として登録する。書き写したテキストは登録しない。1回だけ使えるアップロード URL を発行するので（15分有効）、返された command の FILE を書き換えて実行する。クラウドで動くエージェントも、この URL へ curl で送る。上限は 20 MB。',
       S.EvidenceMeta,
       z.object({ upload_url: z.string(), command: z.string() }),
       (meta) => {
-        const upload_url = `${baseUrl}/api/uploads/${tickets.issue(meta)}`
+        const upload_url = `${origin}/api/uploads/${tickets.issue(meta)}`
         return { upload_url, command: `curl -sS -F 'file=@FILE' '${upload_url}'` }
       },
     )
     tool(
       'register_evidence',
       '証憑を登録する',
-      'メール本文などの小さなファイル（2 MB 以下）を、内容を直接渡して証憑として登録する。手元にファイルがあるときは create_evidence_upload を使う。その URL に接続できない大きなファイルは、画面から登録するよう人に頼む。',
+      '発行されたファイルやダウンロードした明細（2 MB 以下）を、内容を直接渡して証憑として登録する。書き写したテキストは登録しない。数百 KB 以上のファイルや、手元にあるファイルは create_evidence_upload を使う。その URL に接続できないときは、画面から登録するよう人に頼む。',
       S.EvidenceMeta.extend({
         filename: z.string().min(1).max(200),
-        mime_type: z.string().max(100),
+        mime_type: z.string().max(100).describe('text/plain は、領収書がメール本文にしかないときだけ使う'),
         content: z.string().min(1).max(3_000_000),
         encoding: z.enum(['text', 'base64']).default('text'),
       }),
@@ -133,7 +145,7 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
     tool(
       'update_evidence',
       '証憑の情報を書き込む',
-      '証憑の日付・金額・相手・メモを書き込む。帳簿に関係のない証憑は dismissed_reason を書いて未処理プールから外す。渡した項目だけを変える。',
+      '証憑の日付・金額・相手・note を書き込む。note は人が決めた理由と外貨額を書く欄で、取引番号や作業メモは書かない。帳簿に関係のない証憑は dismissed_reason を書いて未処理プールから外す。渡した項目だけを変える。',
       S.IdParam.extend(S.UpdateEvidence.shape),
       S.Evidence,
       ({ id, ...patch }) => service.updateEvidence(id, patch, 'agent'),
@@ -189,7 +201,6 @@ export function createMcp(service: Service, tickets: UploadTickets, publicUrl?: 
   }
 
   return createMcpHandler((ctx) => {
-    if (publicUrl) return build(publicUrl)
     const request = ctx.requestInfo!
     const url = new URL(request.url)
     const proto = request.headers.get('x-forwarded-proto') ?? url.protocol.replace(':', '')

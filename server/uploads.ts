@@ -3,6 +3,12 @@ import type { EvidenceMeta } from './schema.ts'
 
 const TTL_MS = 15 * 60 * 1000
 
+export const MAX_TICKET_UPLOAD_BYTES = 20 * 1024 * 1024
+
+// curl はこれらの形式を送らないので、拡張子から決める
+const TYPES: Record<string, string> = { csv: 'text/csv', eml: 'message/rfc822' }
+export const typeByExtension = (filename: string) => TYPES[filename.split('.').at(-1)!.toLowerCase()]
+
 /** 1回だけ使えるアップロード URL と、その証憑に付ける情報を預かる。 */
 export class UploadTickets {
   private readonly tickets = new Map<string, { meta: EvidenceMeta; expires: number }>()

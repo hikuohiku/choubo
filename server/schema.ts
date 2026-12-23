@@ -66,10 +66,10 @@ export const CreateAccount = z.object({
 // ---- 証憑
 
 const evidenceFields = {
-  date: date.nullable().describe('証憑に書かれた取引日'),
-  amount: yen.nullable().describe('証憑に書かれた税込合計（円）。外貨の証憑は円換算額を入れ、外貨額は note に書く'),
-  counterparty: text(200).nullable().describe('証憑の発行者（取引の相手）'),
-  note: text().nullable().describe('メモ'),
+  date: date.nullable().describe('証憑に書かれた取引日。登録するときに入れる。複数の取引が載った明細は、期間の末日'),
+  amount: yen.nullable().describe('証憑に書かれた税込合計（円）。登録するときに入れる。複数の取引が載った明細は、帳簿にひも付ける行の合計額。外貨の証憑は円換算額を入れ、外貨額は note に書く'),
+  counterparty: text(200).nullable().describe('証憑の発行者（取引の相手）。登録するときに入れる'),
+  note: text().nullable().describe('人が決めた理由（用途、按分、同席者など）と外貨額を書く欄。取引番号や作業メモは書かない'),
 }
 
 export const Evidence = z

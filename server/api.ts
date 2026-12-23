@@ -2,10 +2,11 @@
 import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
 import { csrf } from 'hono/csrf'
 import { bodyLimit } from 'hono/body-limit'
+import { createMiddleware } from 'hono/factory'
 import * as reports from './reports.ts'
 import * as S from './schema.ts'
 import { AppError, type Service } from './service.ts'
-import type { UploadTickets } from './uploads.ts'
+import { MAX_TICKET_UPLOAD_BYTES, typeByExtension, type UploadTickets } from './uploads.ts'
 
 export const MAX_UPLOAD_BYTES = 30 * 1024 * 1024
 
@@ -38,17 +39,31 @@ export function createApi(service: Service, tickets: UploadTickets) {
     console.error(e)
     return c.json({ error: 'サーバーで問題が発生しました' }, 500)
   })
+
+  // エージェント用のアップロード先。create_evidence_upload が発行した URL だけを受け付ける。
+  // インターネットに公開するので、URL が有効だと確かめるまで本文を読まない
+  app.post(
+    '/uploads/:ticket',
+    createMiddleware<{ Variables: { meta: S.EvidenceMeta } }>(async (c, next) => {
+      const meta = tickets.take(c.req.param('ticket')!)
+      if (!meta) return c.json({ error: 'アップロード URL が無効か、使用済みか、期限切れです' }, 404)
+      c.set('meta', meta)
+      await next()
+    }),
+    bodyLimit({
+      maxSize: MAX_TICKET_UPLOAD_BYTES,
+      onError: (c) => c.json({ error: 'ファイルが大きすぎます（上限 20 MB）。画面から登録するよう人に頼んでください' }, 413),
+    }),
+    async (c) => {
+      const { file } = await c.req.parseBody()
+      if (!(file instanceof File)) return c.json({ error: 'file という名前でファイルを送ってください' }, 400)
+      const upload = await readUpload(file)
+      const mimeType = typeByExtension(upload.filename) ?? upload.mimeType
+      return c.json(service.registerEvidence({ ...upload, mimeType }, c.get('meta'), 'agent'))
+    },
+  )
+
   app.use(bodyLimit({ maxSize: MAX_UPLOAD_BYTES, onError: (c) => c.json({ error: 'ファイルが大きすぎます（上限 30 MB）' }, 413) }))
-
-  // エージェント用のアップロード先。create_evidence_upload が発行した URL だけを受け付ける
-  app.post('/uploads/:ticket', async (c) => {
-    const meta = tickets.take(c.req.param('ticket'))
-    if (!meta) return c.json({ error: 'アップロード URL が無効か、期限切れです' }, 404)
-    const { file } = await c.req.parseBody()
-    if (!(file instanceof File)) return c.json({ error: 'file という名前でファイルを送ってください' }, 400)
-    return c.json(service.registerEvidence(await readUpload(file), meta, 'agent'))
-  })
-
   app.use(csrf())
 
   const routes = app

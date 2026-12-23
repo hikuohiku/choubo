@@ -10,7 +10,7 @@
 | 画面向け API | 画面 | `/api`（OpenAPI 仕様は `/api/openapi.json`） |
 | MCP サーバー | エージェント | `/mcp`（Streamable HTTP、Bearer トークン） |
 
-画面と画面向け API には認証がない。Tailscale / WireGuard の内側だけに公開すること。インターネットに公開してよいのは、トークンで認証する `/mcp` だけ。
+画面と画面向け API には認証がない。Tailscale / WireGuard の内側だけに公開すること。インターネットに公開してよいのは、トークンで認証する `/mcp` と、1回だけ使える URL で証憑を受け取る `/api/uploads/` だけ。
 
 API と MCP は、同じスキーマ（`server/schema.ts`）と処理（`server/service.ts`、`server/reports.ts`）を使う。
 
@@ -66,7 +66,7 @@ claude mcp add --transport http choubo https://choubo.<tailnet>.ts.net/mcp \
 - ポートは 8080、データの置き場は `/data`（永続ボリューム）。
 - SQLite を1プロセスで使うので、同時に2つ以上動かさない。
 - `MCP_TOKEN` を環境変数で渡す。
-- Claude のコネクタのようにインターネットから接続するエージェントを使うときは、`/mcp` だけを別のホスト名で公開し、画面の URL（例: `https://choubo.<tailnet>.ts.net`）を `PUBLIC_URL` で渡す。エージェントに返す証憑の URL に使う。
+- Claude のコネクタのようにインターネットから接続するエージェントを使うときは、`/mcp` と `/api/uploads` だけを別のホスト名で公開し、画面の URL（例: `https://choubo.<tailnet>.ts.net`）を `PUBLIC_URL` で渡す。エージェントに返す元ファイルの URL に使う。アップロード URL は、エージェントが接続に使ったホスト名で作る。
 - 画面の撮影と金額のコピーは、HTTPS で開いたときに使える。
 
 ## ライセンス
